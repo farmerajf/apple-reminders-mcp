@@ -1320,7 +1320,7 @@ let args = CommandLine.arguments
 if args.contains("--http") {
     do {
         let config = try Config.load()
-        let transport = HTTPTransport(server: server, port: UInt16(config.port), apiKey: config.apiKey)
+        let transport = HTTPTransport(server: server, port: UInt16(config.port), password: config.password)
         try await transport.run()
     } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == 48 {
         logError("[server] Port is already in use")

@@ -10,8 +10,9 @@
 # Logs
 *.log
 
-# Config (contains API key)
+# Config (contains password)
 config.json
+tokens.json
 
 # Claude Code settings
 .claude/
