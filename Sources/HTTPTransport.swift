@@ -77,6 +77,31 @@ struct HTTPTransport: Sendable {
             )
         }
 
+        // Favicon — Lucide-style lightning bolt on indigo background
+        // Claude Code Desktop fetches this to show as the connector icon
+        let faviconSVG = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+          <rect width="32" height="32" rx="7" fill="#6366f1"/>
+          <g transform="translate(4,4)" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+          </g>
+        </svg>
+        """
+        await httpServer.appendRoute("GET /favicon.ico") { _ in
+            HTTPResponse(
+                statusCode: .ok,
+                headers: [.contentType: "image/svg+xml"],
+                body: Data(faviconSVG.utf8)
+            )
+        }
+        await httpServer.appendRoute("GET /favicon.svg") { _ in
+            HTTPResponse(
+                statusCode: .ok,
+                headers: [.contentType: "image/svg+xml"],
+                body: Data(faviconSVG.utf8)
+            )
+        }
+
         // OAuth discovery: protected resource metadata (RFC 9728)
         await httpServer.appendRoute("GET /.well-known/oauth-protected-resource") { req in
             let base = Self.externalBase(req)
