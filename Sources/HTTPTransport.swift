@@ -247,8 +247,10 @@ struct HTTPTransport: Sendable {
         }
 
         // MCP endpoint (OAuth bearer token required)
-        await httpServer.appendRoute("POST /mcp") { [server] req in
-            log("[http] --> POST /mcp")
+        // Share authentication and request handling between the root URL and
+        // the existing /mcp endpoint used by Claude and other MCP clients.
+        let mcpHandler: @Sendable (HTTPRequest) async throws -> HTTPResponse = { [server] req in
+            log("[http] --> POST \(req.path)")
 
             let authHeader = req.headers[HTTPHeader("Authorization")] ?? ""
             let token = authHeader.hasPrefix("Bearer ") ? String(authHeader.dropFirst(7)) : ""
@@ -302,8 +304,11 @@ struct HTTPTransport: Sendable {
             )
         }
 
+        await httpServer.appendRoute("POST /", handler: mcpHandler)
+        await httpServer.appendRoute("POST /mcp", handler: mcpHandler)
+
         log("[server] Listening on port \(port)")
-        log("[server] MCP endpoint: http://localhost:\(port)/mcp")
+        log("[server] MCP endpoint: http://localhost:\(port)/ (also /mcp)")
         log("[server] Health check: http://localhost:\(port)/health")
 
         try await httpServer.run()

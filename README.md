@@ -8,6 +8,7 @@ A Model Context Protocol (MCP) server that integrates **Apple Reminders** and **
 
 **Reminders / Task Management:**
 - Create, update, complete, and delete reminders across multiple lists
+- Move existing reminders between lists with `move_reminder`, preserving their properties
 - Daily planning with `list_today_reminders` (due today + overdue)
 - Priority levels (0=none, 1-4=high, 5=medium, 6-9=low)
 
@@ -20,7 +21,7 @@ A Model Context Protocol (MCP) server that integrates **Apple Reminders** and **
 **Transport:**
 - Stdio for local use (Claude Desktop)
 - Streamable HTTP for remote access (Claude Web, iOS, etc.)
-- API key authentication for HTTP mode
+- OAuth bearer-token authentication for HTTP mode
 
 ## Prerequisites
 
@@ -64,12 +65,12 @@ For remote access from Claude Web, Claude iOS, or other MCP clients.
 
 ```json
 {
-  "port": 3030,
-  "apiKey": "your-secret-api-key"
+  "port": 3031,
+  "password": "your-server-password"
 }
 ```
 
-Generate a secure API key:
+Generate a secure server password:
 ```bash
 openssl rand -hex 32
 ```
@@ -81,15 +82,16 @@ openssl rand -hex 32
 
 3. The MCP endpoint will be available at:
 ```
-POST http://localhost:3030/{apiKey}/mcp
+POST http://localhost:3031/
+POST http://localhost:3031/mcp
 ```
 
 4. Health check (no auth required):
 ```
-GET http://localhost:3030/health
+GET http://localhost:3031/health
 ```
 
-**Important**: Use HTTPS in production (e.g., behind a reverse proxy) since the API key is in the URL path.
+Both MCP routes use the same OAuth bearer-token authentication and tool handler. The `/mcp` route remains available for existing Claude connections. For the hosted ChatGPT connection, use `https://apple-events-mcp.adamfarmer.dev/` with OAuth. Enter the server password on its authorization page; do not put passwords or tokens in the URL. Use HTTPS for remote access.
 
 ## Permissions
 
@@ -98,3 +100,25 @@ The first time you run this, macOS will prompt you to grant access to both Remin
 ## License
 
 MIT
+
+## Moving reminders
+
+Call `list_reminder_lists` to get destination names and IDs, then call
+`move_reminder` with `reminder_id` and exactly one of `list_id` or `list_name`.
+Use `list_id` when names are duplicated. Missing, ambiguous, or read-only
+destinations return an error. Moving to the current list succeeds without a save.
+The result includes `reminder_id`, `list_id`, and `list_name`; use the returned
+reminder ID for subsequent calls because EventKit identifiers can change on moves.
+
+```json
+{"name":"move_reminder","arguments":{"reminder_id":"REMINDER_ID","list_id":"DESTINATION_LIST_ID"}}
+```
+
+Run the live integration test with `python3 test-move-reminder.py` after building.
+It creates a temporary reminder, checks moves and field preservation, and deletes
+its test reminder. To test the running local HTTP service using its existing
+credentials, run `python3 test-move-reminder.py --http-repo /path/to/apple-events-mcp`.
+
+Rebuilding this unsigned command-line server may require approving Reminders and
+Calendar access again. Allow both macOS prompts; the server requests them in that
+order during startup.

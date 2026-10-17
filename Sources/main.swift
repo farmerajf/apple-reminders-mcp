@@ -161,6 +161,11 @@ class RemindersManager: @unchecked Sendable {
     private var hasAccess = false
 
     func requestAccess() async throws {
+        // Reuse existing access rather than prompting again on service restarts.
+        if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess {
+            hasAccess = true
+            return
+        }
         hasAccess = try await eventStore.requestFullAccessToReminders()
         if !hasAccess {
             throw NSError(domain: "RemindersManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "Access to Reminders denied"])
@@ -400,6 +405,30 @@ class RemindersManager: @unchecked Sendable {
         return reminder.calendarItemIdentifier
     }
 
+    func moveReminder(id: String, listID: String?, listName: String?) throws -> [String: Any] {
+        guard let reminder = eventStore.calendarItem(withIdentifier: id) as? EKReminder else {
+            throw NSError(domain: "RemindersManager", code: 3, userInfo: [NSLocalizedDescriptionKey: "Reminder not found"])
+        }
+        let calendars = eventStore.calendars(for: .reminder)
+        let matches = calendars.filter { calendar in
+            if let listID = listID { return calendar.calendarIdentifier == listID }
+            return calendar.title == listName
+        }
+        guard matches.count == 1, let destination = matches.first else {
+            let message = matches.isEmpty ? "Destination reminder list not found" : "Multiple lists have that name; use list_id from list_reminder_lists"
+            throw NSError(domain: "RemindersManager", code: 7, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        guard destination.allowsContentModifications else {
+            throw NSError(domain: "RemindersManager", code: 8, userInfo: [NSLocalizedDescriptionKey: "Destination reminder list is read-only"])
+        }
+        if reminder.calendar.calendarIdentifier != destination.calendarIdentifier {
+            reminder.calendar = destination
+            try eventStore.save(reminder, commit: true)
+        }
+        return ["success": true, "reminder_id": reminder.calendarItemIdentifier,
+                "list_id": destination.calendarIdentifier, "list_name": destination.title]
+    }
+
     func completeReminder(id: String) throws {
         guard let reminder = eventStore.calendarItem(withIdentifier: id) as? EKReminder else {
             throw NSError(domain: "RemindersManager", code: 3, userInfo: [NSLocalizedDescriptionKey: "Reminder not found"])
@@ -476,6 +505,11 @@ class CalendarManager: @unchecked Sendable {
     private var hasAccess = false
 
     func requestAccess() async throws {
+        // Reuse existing access rather than prompting again on service restarts.
+        if EKEventStore.authorizationStatus(for: .event) == .fullAccess {
+            hasAccess = true
+            return
+        }
         hasAccess = try await eventStore.requestFullAccessToEvents()
         if !hasAccess {
             throw NSError(domain: "CalendarManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "Access to Calendar denied"])
@@ -655,6 +689,7 @@ class MCPServer: @unchecked Sendable {
     let calendarManager = CalendarManager()
 
     func requestAccess() async throws {
+        logError("EventKit access status: reminders=\(EKEventStore.authorizationStatus(for: .reminder).rawValue), calendar=\(EKEventStore.authorizationStatus(for: .event).rawValue)")
         try await remindersManager.requestAccess()
         log("Successfully obtained access to Reminders")
         try await calendarManager.requestAccess()
@@ -723,6 +758,7 @@ class MCPServer: @unchecked Sendable {
             - Use list_reminder_lists before creating reminders to see available lists.
             - Use list_today_reminders for a daily overview — it returns incomplete reminders due today or overdue.
             - list_reminders returns incomplete reminders by default. Pass completed: true to see completed ones.
+            - Use move_reminder to move an existing reminder between lists. Supply list_id or an unambiguous list_name from list_reminder_lists. Use the returned reminder_id for subsequent operations.
             - create_reminder defaults to the "Reminders" list if no list_name is given.
             - Priority levels: 0 = none, 1–4 = high, 5 = medium, 6–9 = low.
             - Tags are not available via EventKit (Apple limitation).
@@ -901,6 +937,25 @@ class MCPServer: @unchecked Sendable {
                         )
                     ],
                     required: ["title"]
+                )
+            ),
+            MCPResponse.Result.Tool(
+                name: "move_reminder",
+                description: "Move an existing reminder to another list, preserving its properties. Supply exactly one of list_id or list_name. Returns the reminder ID after the move.",
+                inputSchema: MCPResponse.Result.Tool.InputSchema(
+                    type: "object",
+                    properties: [
+                        "reminder_id": MCPResponse.Result.Tool.InputSchema.Property(
+                            type: "string", description: "ID of the reminder to move"
+                        ),
+                        "list_id": MCPResponse.Result.Tool.InputSchema.Property(
+                            type: "string", description: "Destination list ID from list_reminder_lists (use instead of list_name)"
+                        ),
+                        "list_name": MCPResponse.Result.Tool.InputSchema.Property(
+                            type: "string", description: "Unique destination list name (use instead of list_id)"
+                        )
+                    ],
+                    required: ["reminder_id"]
                 )
             ),
             MCPResponse.Result.Tool(
@@ -1141,6 +1196,19 @@ class MCPServer: @unchecked Sendable {
             let id = try remindersManager.createReminder(title: title, listName: listName, notes: notes, dueDate: dueDate)
             let result = ["success": true, "reminder_id": id, "title": title] as [String : Any]
             return try toJSON(result)
+
+        case "move_reminder":
+            guard let id = arguments["reminder_id"]?.value as? String, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NSError(domain: "MCPServer", code: 400, userInfo: [NSLocalizedDescriptionKey: "Missing or invalid reminder_id"])
+            }
+            let listID = arguments["list_id"]?.value as? String
+            let listName = arguments["list_name"]?.value as? String
+            guard (arguments["list_id"] == nil) != (arguments["list_name"] == nil),
+                  let destination = listID ?? listName,
+                  !destination.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NSError(domain: "MCPServer", code: 400, userInfo: [NSLocalizedDescriptionKey: "Supply exactly one non-empty list_id or list_name"])
+            }
+            return try toJSON(remindersManager.moveReminder(id: id, listID: listID, listName: listName))
 
         case "complete_reminder":
             guard let id = arguments["reminder_id"]?.value as? String else {
