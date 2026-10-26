@@ -95,6 +95,19 @@ struct MCPResponse: Codable, Sendable {
                     let type: String
                     let description: String
                 }
+
+                func encode(to encoder: Encoder) throws {
+                    var container = encoder.container(keyedBy: CodingKeys.self)
+                    try container.encode(type, forKey: .type)
+                    try container.encode(properties, forKey: .properties)
+                    if let required = required {
+                        try container.encode(required, forKey: .required)
+                    }
+                }
+
+                enum CodingKeys: String, CodingKey {
+                    case type, properties, required
+                }
             }
         }
     }
@@ -1363,8 +1376,8 @@ struct StdioTransport: Sendable {
 
 func log(_ message: String) {
     let timestamp = ISO8601DateFormatter().string(from: Date())
-    fputs("[\(timestamp)] \(message)\n", stdout)
-    fflush(stdout)
+    fputs("[\(timestamp)] \(message)\n", stderr)
+    fflush(stderr)
 }
 
 func logError(_ message: String) {
